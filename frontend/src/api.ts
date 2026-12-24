@@ -40,11 +40,16 @@ export function updateSettings(payload: SettingsPayload): Promise<SettingsPayloa
 
 export function inspectUrl(
   url: string,
-  mode: "auto" | "video" | "playlist" = "auto"
+  mode: "auto" | "video" | "playlist" = "auto",
+  cookiesTxt?: string
 ): Promise<InspectResponse> {
   return request<InspectResponse>("/api/inspect", {
     method: "POST",
-    body: JSON.stringify({ url, mode }),
+    body: JSON.stringify({
+      url,
+      mode,
+      ...(cookiesTxt?.trim() ? { cookies_txt: cookiesTxt.trim() } : {}),
+    }),
   });
 }
 
@@ -62,6 +67,7 @@ export interface StartDownloadPayload {
   create_subfolder?: boolean;
   embed_metadata?: boolean;
   embed_thumbnail?: boolean;
+  cookies_txt?: string;
 }
 
 export function startDownloads(

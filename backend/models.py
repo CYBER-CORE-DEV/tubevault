@@ -33,6 +33,7 @@ class PlaylistEntry(BaseModel):
 class InspectRequest(BaseModel):
     url: str
     mode: str = Field(default="auto", description="'auto', 'video', or 'playlist'")
+    cookies_txt: Optional[str] = None
 
 
 class InspectResponse(BaseModel):
@@ -70,6 +71,7 @@ class StartDownloadRequest(BaseModel):
     create_subfolder: bool = True
     embed_metadata: bool = True
     embed_thumbnail: bool = False
+    cookies_txt: Optional[str] = None
 
 
 class JobStatus(str, Enum):

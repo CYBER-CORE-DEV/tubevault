@@ -6,9 +6,11 @@ import json
 import os
 import re
 import shutil
+import tempfile
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable, Optional
 from urllib.parse import parse_qs, urlparse
@@ -219,7 +221,7 @@ def _estimate_size_for_height(formats: list[dict[str, Any]], max_height: Optiona
     return None
 
 
-def _build_base_ydl_opts(ffmpeg_path: Optional[str]) -> dict[str, Any]:
+def _build_base_ydl_opts(ffmpeg_path: Optional[str], cookiefile_override: Optional[str] = None) -> dict[str, Any]:
     opts: dict[str, Any] = {
         "quiet": True,
         "no_warnings": True,
@@ -231,13 +233,33 @@ def _build_base_ydl_opts(ffmpeg_path: Optional[str]) -> dict[str, Any]:
         opts["js_runtimes"] = {"node": {"path": node_path}}
     if ffmpeg_path:
         opts["ffmpeg_location"] = str(Path(ffmpeg_path).parent)
-    cookies_file = resolve_cookies_file()
+    cookies_file = cookiefile_override or resolve_cookies_file()
     if cookies_file:
         opts["cookiefile"] = cookies_file
     return opts
 
 
-def inspect_url_sync(url: str, mode: str = "auto") -> InspectResponse:
+@contextmanager
+def _temp_cookies_file(cookies_txt: Optional[str]):
+    text = (cookies_txt or "").strip()
+    if not text:
+        yield None
+        return
+    tmp_path: Optional[str] = None
+    try:
+        with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8") as f:
+            f.write(text + ("\n" if not text.endswith("\n") else ""))
+            tmp_path = f.name
+        yield tmp_path
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.unlink(tmp_path)
+            except Exception:
+                pass
+
+
+def inspect_url_sync(url: str, mode: str = "auto", cookies_txt: Optional[str] = None) -> InspectResponse:
     url = url.strip()
     if not url:
         raise ValueError("Please provide a YouTube URL.")
@@ -269,87 +291,88 @@ def inspect_url_sync(url: str, mode: str = "auto") -> InspectResponse:
 
     ffmpeg_path = ensure_ffmpeg_binary()
 
-    if treat_as_playlist:
-        ydl_opts: dict[str, Any] = {
-            **_build_base_ydl_opts(ffmpeg_path),
-            "extract_flat": "in_playlist",
-            "ignoreerrors": True,
+    with _temp_cookies_file(cookies_txt) as temp_cookiefile:
+        if treat_as_playlist:
+            ydl_opts: dict[str, Any] = {
+                **_build_base_ydl_opts(ffmpeg_path, temp_cookiefile),
+                "extract_flat": "in_playlist",
+                "ignoreerrors": True,
+                "skip_download": True,
+            }
+
+            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                info = ydl.extract_info(target_url, download=False)
+
+            if not info:
+                raise ValueError("Could not extract playlist metadata. Check the URL or privacy settings.")
+
+            raw_entries = info.get("entries") or []
+            entries: list[PlaylistEntry] = []
+            for idx, entry in enumerate(raw_entries, start=1):
+                if not entry:
+                    continue
+                title = entry.get("title") or "Untitled video"
+                vid_id = entry.get("id") or f"item_{idx}"
+                # Skip unavailable entries cleanly if title marks private/deleted with no duration
+                if title in ("[Private video]", "[Deleted video]") and not entry.get("duration"):
+                    continue
+                entry_url = entry.get("url") or entry.get("webpage_url")
+                if entry_url and not str(entry_url).startswith("http"):
+                    entry_url = f"https://www.youtube.com/watch?v={entry_url}"
+                if not entry_url:
+                    entry_url = f"https://www.youtube.com/watch?v={vid_id}"
+
+                entries.append(
+                    PlaylistEntry(
+                        index=len(entries) + 1,
+                        id=vid_id,
+                        title=title,
+                        url=entry_url,
+                        duration=entry.get("duration"),
+                        uploader=entry.get("uploader") or entry.get("channel") or info.get("uploader"),
+                        thumbnail=_pick_thumbnail(entry, vid_id),
+                    )
+                )
+
+            if not entries:
+                raise ValueError("This playlist has no downloadable public videos.")
+
+            formats = [
+                FormatOption(
+                    id=p["id"],
+                    label=p["label"],
+                    description=p["description"],
+                    ext=p["ext"],
+                    kind=p["kind"],
+                    resolution=p["resolution"],
+                )
+                for p in FORMAT_PRESETS
+            ]
+
+            return InspectResponse(
+                media_type=MediaType.PLAYLIST,
+                url=target_url,
+                id=info.get("id") or (list_id or "playlist"),
+                title=info.get("title") or "YouTube Playlist",
+                uploader=info.get("uploader") or info.get("channel"),
+                thumbnail=_pick_thumbnail(info) or (entries[0].thumbnail if entries else None),
+                description=(info.get("description") or "")[:300] or None,
+                formats=formats,
+                entries=entries,
+                entry_count=len(entries),
+                has_playlist_context=has_playlist_context,
+                playlist_url=playlist_url,
+            )
+
+        # Single video inspection
+        ydl_opts = {
+            **_build_base_ydl_opts(ffmpeg_path, temp_cookiefile),
+            "noplaylist": True,
             "skip_download": True,
         }
 
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             info = ydl.extract_info(target_url, download=False)
-
-        if not info:
-            raise ValueError("Could not extract playlist metadata. Check the URL or privacy settings.")
-
-        raw_entries = info.get("entries") or []
-        entries: list[PlaylistEntry] = []
-        for idx, entry in enumerate(raw_entries, start=1):
-            if not entry:
-                continue
-            title = entry.get("title") or "Untitled video"
-            vid_id = entry.get("id") or f"item_{idx}"
-            # Skip unavailable entries cleanly if title marks private/deleted with no duration
-            if title in ("[Private video]", "[Deleted video]") and not entry.get("duration"):
-                continue
-            entry_url = entry.get("url") or entry.get("webpage_url")
-            if entry_url and not str(entry_url).startswith("http"):
-                entry_url = f"https://www.youtube.com/watch?v={entry_url}"
-            if not entry_url:
-                entry_url = f"https://www.youtube.com/watch?v={vid_id}"
-
-            entries.append(
-                PlaylistEntry(
-                    index=len(entries) + 1,
-                    id=vid_id,
-                    title=title,
-                    url=entry_url,
-                    duration=entry.get("duration"),
-                    uploader=entry.get("uploader") or entry.get("channel") or info.get("uploader"),
-                    thumbnail=_pick_thumbnail(entry, vid_id),
-                )
-            )
-
-        if not entries:
-            raise ValueError("This playlist has no downloadable public videos.")
-
-        formats = [
-            FormatOption(
-                id=p["id"],
-                label=p["label"],
-                description=p["description"],
-                ext=p["ext"],
-                kind=p["kind"],
-                resolution=p["resolution"],
-            )
-            for p in FORMAT_PRESETS
-        ]
-
-        return InspectResponse(
-            media_type=MediaType.PLAYLIST,
-            url=target_url,
-            id=info.get("id") or (list_id or "playlist"),
-            title=info.get("title") or "YouTube Playlist",
-            uploader=info.get("uploader") or info.get("channel"),
-            thumbnail=_pick_thumbnail(info) or (entries[0].thumbnail if entries else None),
-            description=(info.get("description") or "")[:300] or None,
-            formats=formats,
-            entries=entries,
-            entry_count=len(entries),
-            has_playlist_context=has_playlist_context,
-            playlist_url=playlist_url,
-        )
-
-    # Single video inspection
-    ydl_opts = {
-        **_build_base_ydl_opts(ffmpeg_path),
-        "noplaylist": True,
-        "skip_download": True,
-    }
-
-    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-        info = ydl.extract_info(target_url, download=False)
 
     if not info:
         raise ValueError("Could not extract video details. Please verify the URL.")
@@ -567,6 +590,7 @@ class DownloadManager:
                 preset,
                 req.embed_metadata,
                 req.embed_thumbnail,
+                req.cookies_txt,
             )
 
         self._save_history()
@@ -657,6 +681,7 @@ class DownloadManager:
         preset: dict[str, Any],
         embed_metadata: bool,
         embed_thumbnail: bool,
+        cookies_txt: Optional[str] = None,
     ) -> None:
         job = self.jobs.get(job_id)
         if not job:
@@ -749,30 +774,33 @@ class DownloadManager:
             ydl_opts["merge_output_format"] = preset["merge_output_format"]
 
         try:
-            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                info = ydl.extract_info(job.url, download=True)
-                if info:
-                    job.title = info.get("title") or job.title
-                    job.uploader = info.get("uploader") or info.get("channel") or job.uploader
-                    job.duration = info.get("duration") or job.duration
-                    job.thumbnail = _pick_thumbnail(info) or job.thumbnail
+            with _temp_cookies_file(cookies_txt) as temp_cookiefile:
+                if temp_cookiefile:
+                    ydl_opts["cookiefile"] = temp_cookiefile
+                with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                    info = ydl.extract_info(job.url, download=True)
+                    if info:
+                        job.title = info.get("title") or job.title
+                        job.uploader = info.get("uploader") or info.get("channel") or job.uploader
+                        job.duration = info.get("duration") or job.duration
+                        job.thumbnail = _pick_thumbnail(info) or job.thumbnail
 
-                    # Determine final file path reliably
-                    candidates: list[Path] = []
-                    if final_filepath:
-                        candidates.append(Path(final_filepath))
-                    req_downloads = info.get("requested_downloads") or []
-                    for rd in req_downloads:
-                        if rd.get("filepath"):
-                            candidates.append(Path(rd["filepath"]))
-                    prepared = Path(ydl.prepare_filename(info))
-                    candidates.append(prepared.with_suffix(f".{preset['ext']}"))
-                    candidates.append(prepared)
+                        # Determine final file path reliably
+                        candidates: list[Path] = []
+                        if final_filepath:
+                            candidates.append(Path(final_filepath))
+                        req_downloads = info.get("requested_downloads") or []
+                        for rd in req_downloads:
+                            if rd.get("filepath"):
+                                candidates.append(Path(rd["filepath"]))
+                        prepared = Path(ydl.prepare_filename(info))
+                        candidates.append(prepared.with_suffix(f".{preset['ext']}"))
+                        candidates.append(prepared)
 
-                    for cand in candidates:
-                        if cand.exists() and cand.is_file():
-                            final_filepath = str(cand)
-                            break
+                        for cand in candidates:
+                            if cand.exists() and cand.is_file():
+                                final_filepath = str(cand)
+                                break
 
             if cancel_flag and cancel_flag.is_set():
                 raise DownloadCancelled("Download cancelled by user.")

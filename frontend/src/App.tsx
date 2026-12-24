@@ -71,6 +71,13 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [downloadDirInput, setDownloadDirInput] = useState("");
   const [maxConcurrentInput, setMaxConcurrentInput] = useState(2);
+  const [cookiesTxt, setCookiesTxt] = useState(() => {
+    try {
+      return sessionStorage.getItem("tubevault_cookies_txt") || "";
+    } catch {
+      return "";
+    }
+  });
   const [savingSettings, setSavingSettings] = useState(false);
   const [settingsMsg, setSettingsMsg] = useState<string | null>(null);
 
@@ -137,7 +144,7 @@ export default function App() {
     setInspecting(true);
     setInspectError(null);
     try {
-      const data = await inspectUrl(targetUrl.trim(), mode);
+      const data = await inspectUrl(targetUrl.trim(), mode, cookiesTxt);
       setInspected(data);
       if (data.formats.length > 0) {
         const hasPrev = data.formats.some((f) => f.id === selectedFormat);
@@ -227,6 +234,7 @@ export default function App() {
           format_id: selectedFormat,
           embed_metadata: embedMetadata,
           embed_thumbnail: embedThumbnail,
+          ...(cookiesTxt.trim() ? { cookies_txt: cookiesTxt.trim() } : {}),
         });
       } else {
         const chosen = inspected.entries.filter((entry) => selectedIds.has(entry.id));
@@ -248,6 +256,7 @@ export default function App() {
           create_subfolder: createSubfolder,
           embed_metadata: embedMetadata,
           embed_thumbnail: embedThumbnail,
+          ...(cookiesTxt.trim() ? { cookies_txt: cookiesTxt.trim() } : {}),
         });
       }
     } catch (err) {
@@ -274,6 +283,15 @@ export default function App() {
     setSavingSettings(true);
     setSettingsMsg(null);
     try {
+      try {
+        if (cookiesTxt.trim()) {
+          sessionStorage.setItem("tubevault_cookies_txt", cookiesTxt.trim());
+        } else {
+          sessionStorage.removeItem("tubevault_cookies_txt");
+        }
+      } catch {
+        // ignore storage errors
+      }
       const saved = await updateSettings({
         download_dir: downloadDirInput,
         max_concurrent: maxConcurrentInput,
@@ -589,7 +607,22 @@ export default function App() {
           </div>
         )}
 
-        {inspectError && <div className="error-banner">{inspectError}</div>}
+        {inspectError && (
+          <div className="error-banner">
+            <div>{inspectError}</div>
+            {/not a bot|cookies/i.test(inspectError) && (
+              <div style={{ marginTop: 8 }}>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-secondary"
+                  onClick={openSettingsModal}
+                >
+                  <SettingsIcon size={14} /> Attach cookies.txt in Settings
+                </button>
+              </div>
+            )}
+          </div>
+        )}
       </section>
 
       {/* Inspected Media Preview */}
@@ -943,6 +976,28 @@ export default function App() {
                   <option value={4}>4</option>
                   <option value={5}>5</option>
                 </select>
+              </div>
+              <div className="field">
+                <label>YouTube Cookies (cookies.txt — Optional)</label>
+                <input
+                  type="file"
+                  accept=".txt"
+                  style={{ marginBottom: 8 }}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    file.text().then((txt) => setCookiesTxt(txt));
+                  }}
+                />
+                <textarea
+                  rows={4}
+                  placeholder="# Netscape HTTP Cookie File..."
+                  value={cookiesTxt}
+                  onChange={(e) => setCookiesTxt(e.target.value)}
+                />
+                <div className="hint-text" style={{ marginTop: 5 }}>
+                  Stored only in this browser tab's session and sent per request when YouTube asks for sign-in on cloud IPs.
+                </div>
               </div>
               {settingsMsg && (
                 <div

@@ -80,7 +80,7 @@ async def update_settings(payload: SettingsPayload) -> SettingsPayload:
 @app.post("/api/inspect", response_model=InspectResponse)
 async def inspect_url(req: InspectRequest) -> InspectResponse:
     try:
-        return await asyncio.to_thread(inspect_url_sync, req.url, req.mode)
+        return await asyncio.to_thread(inspect_url_sync, req.url, req.mode, req.cookies_txt)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
