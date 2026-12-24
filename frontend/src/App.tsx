@@ -430,7 +430,22 @@ export default function App() {
             {job.filename ? <span title={job.filepath || job.filename}>{job.filename}</span> : null}
           </div>
 
-          {job.error && <div className="job-error">{job.error}</div>}
+          {job.error && (
+            <div className="job-error">
+              <div>{job.error}</div>
+              {/not a bot|cookies/i.test(job.error) && (
+                <div style={{ marginTop: 6 }}>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-secondary"
+                    onClick={openSettingsModal}
+                  >
+                    <SettingsIcon size={14} /> Attach cookies.txt in Settings
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="job-actions">
@@ -467,7 +482,7 @@ export default function App() {
           {isFailed && (
             <button
               className="btn btn-sm btn-secondary"
-              onClick={() => retryJob(job.id)}
+              onClick={() => retryJob(job.id, cookiesTxt)}
               title="Retry download"
             >
               <RefreshIcon /> Retry

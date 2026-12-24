@@ -89,9 +89,15 @@ export function cancelJob(jobId: string): Promise<{ job: DownloadJob }> {
   });
 }
 
-export function retryJob(jobId: string): Promise<{ job: DownloadJob }> {
+export function retryJob(
+  jobId: string,
+  cookiesTxt?: string
+): Promise<{ job: DownloadJob }> {
   return request<{ job: DownloadJob }>(`/api/downloads/${jobId}/retry`, {
     method: "POST",
+    body: JSON.stringify(
+      cookiesTxt?.trim() ? { cookies_txt: cookiesTxt.trim() } : {}
+    ),
   });
 }
 

@@ -783,7 +783,10 @@ select {
 .job-error {
   color: #fda4af;
   font-size: 0.78rem;
-  margin-top: 4px;
+  margin-top: 6px;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  line-height: 1.45;
 }
 
 .job-actions {

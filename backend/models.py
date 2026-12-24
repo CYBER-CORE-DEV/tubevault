@@ -74,6 +74,10 @@ class StartDownloadRequest(BaseModel):
     cookies_txt: Optional[str] = None
 
 
+class RetryRequest(BaseModel):
+    cookies_txt: Optional[str] = None
+
+
 class JobStatus(str, Enum):
     QUEUED = "queued"
     DOWNLOADING = "downloading"

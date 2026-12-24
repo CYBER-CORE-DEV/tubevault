@@ -16,7 +16,13 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from .downloader import DownloadManager, PROJECT_ROOT, inspect_url_sync, sanitize_filename
-from .models import InspectRequest, InspectResponse, SettingsPayload, StartDownloadRequest
+from .models import (
+    InspectRequest,
+    InspectResponse,
+    RetryRequest,
+    SettingsPayload,
+    StartDownloadRequest,
+)
 
 manager = DownloadManager()
 PUBLIC_MODE = os.environ.get("TUBEVAULT_PUBLIC_MODE", "").lower() in ("1", "true", "yes") or bool(
@@ -110,8 +116,8 @@ async def cancel_download(job_id: str):
 
 
 @app.post("/api/downloads/{job_id}/retry")
-async def retry_download(job_id: str):
-    job = manager.retry_job(job_id)
+async def retry_download(job_id: str, req: RetryRequest | None = None):
+    job = manager.retry_job(job_id, cookies_txt=req.cookies_txt if req else None)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
     return {"job": job.model_dump()}

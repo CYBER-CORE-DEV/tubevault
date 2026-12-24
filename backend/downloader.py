@@ -613,7 +613,7 @@ class DownloadManager:
             self._emit_event("job_updated", job.model_dump())
         return job
 
-    def retry_job(self, job_id: str) -> Optional[DownloadJob]:
+    def retry_job(self, job_id: str, cookies_txt: Optional[str] = None) -> Optional[DownloadJob]:
         job = self.jobs.get(job_id)
         if not job:
             return None
@@ -635,7 +635,9 @@ class DownloadManager:
         self._save_history()
         self._emit_event("job_updated", job.model_dump())
 
-        self.executor.submit(self._run_download_worker, job_id, target_dir, preset, True, False)
+        self.executor.submit(
+            self._run_download_worker, job_id, target_dir, preset, True, False, cookies_txt
+        )
         return job
 
     def delete_job(self, job_id: str, delete_file: bool = False) -> bool:
