@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: tubevault
+    runtime: docker
+    plan: free
+    autoDeploy: true
+    healthCheckPath: /api/health
+    envVars:
+      - key: TUBEVAULT_PUBLIC_MODE
+        value: "true"

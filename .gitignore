@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+downloads/
+backend/downloads/
+backend/bin/
+backend/history.json
+backend/settings.json
+backend/.cookies.txt
+frontend/node_modules/
+frontend/dist/
+.env
